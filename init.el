@@ -6,7 +6,7 @@
 ;; Package-Requires: ((emacs "26.1"))
 ;; Author: Hiroyuki Deguchi <deguchi.hiroyuki.db0@is.naist.jp>
 ;; Created: 2018-05-26
-;; Modified: 2026-11-06
+;; Modified: 2026-12-27
 ;; Version: 0.0.5
 ;; Keywords: internal, local
 ;; Human-Keywords: Emacs Initialization
@@ -184,8 +184,12 @@
      ("nongnu" . "https://elpa.nongnu.org/nongnu/")))
   (setq package-quickstart t)
   (setq package-quickstart-file (expand-file-name "package-quickstart.el" my:d:tmp))
-  (require 'package nil t)
-  (package-initialize))
+  ;; Defer loading package metadata until it is needed.
+  (if (and (fboundp 'package-activate-all)
+           (not (bound-and-true-p byte-compile-current-file)))
+      (package-activate-all)
+    (require 'package)
+    (package-initialize)))
 (setopt package-install-upgrade-built-in t)
 ;;;; use-package.el
 (eval-when-compile
@@ -210,12 +214,17 @@
          ;; (font '("Cica" . 16))
          (spec (font-spec :family (car font) :size (cdr font) :weight 'medium)))
     (set-face-attribute 'default nil :font spec)
+    (set-face-attribute 'fixed-pitch nil :family (car font))
     (set-fontset-font nil 'ascii spec nil 'append)
     (set-fontset-font nil 'japanese-jisx0213.2004-1 spec nil 'append))
   (setq initial-frame-alist default-frame-alist))
 ;; nerd-icons
 (use-package nerd-icons
   :ensure t
+  :init
+  ;; Load static glyph tables as bytecode to reduce startup time.
+  (let ((load-no-native t))
+    (require 'nerd-icons-data))
   :custom
   (nerd-icons-font-family "Symbols Nerd Font Mono")
   (nerd-icons-scale-factor 0.9))
@@ -383,8 +392,9 @@
 (setq history-length t
       savehist-file (expand-file-name "history" my:d:tmp))
 ;; yes or no -> y or n
-(fset 'yes-or-no-p 'y-or-n-p)
-(setq use-short-answers t)
+(my:if! (boundp 'use-short-answers)
+    (setq use-short-answers t)
+  (fset 'yes-or-no-p 'y-or-n-p))
 ;; not add newline at end of buffer
 (setq next-line-add-newlines nil)
 ;; kill whole line when kill line
@@ -773,7 +783,7 @@
   (tab-bar-new-button-show nil)
   (tab-bar-close-button-show nil)
   (tab-bar-tab-name-function
-   (lambda () (concat "ǀ " (tab-bar-tab-name-current-with-count))))
+   (lambda () (concat "│ " (tab-bar-tab-name-current-with-count))))
   :init
   (defvar my-tab-bar-map (make-sparse-keymap))
   (bind-keys :prefix-map my-tab-bar-map
@@ -788,42 +798,6 @@
              ("C-p" . tab-previous)
              ("z" . tab-recent)
              ("C-z" . tab-recent)))
-;; Centaur tabs
-;; (use-package centaur-tabs
-;;   :ensure t
-;;   :hook (after-init . centaur-tabs-mode)
-;;   :custom
-;;   (centaur-tabs-prefix-key (kbd "M-z"))
-;;   (centaur-tabs-style "bar")
-;;   (centaur-tabs-height 12)
-;;   (centaur-tabs-set-icons t)
-;;   (centaur-tabs-set-bar 'left)
-;;   (centaur-tabs-set-modified-marker t)
-;;   (centaur-tabs-cycle-scope 'tabs)
-;;   :config
-;;   ;; (centaur-tabs-group-by-projectile-project)
-;;   (bind-keys
-;;    ("C-<tab>" . centaur-tabs-forward)
-;;    ("<C-S-iso-lefttab>" . centaur-tabs-backward)
-;;    :prefix-map centaur-tabs-prefix-map
-;;    :prefix "M-z"
-;;    ("n" . centaur-tabs-forward)
-;;    ("C-n" . centaur-tabs-forward)
-;;    ("M-n" . centaur-tabs-forward)
-;;    ("p" . centaur-tabs-backward)
-;;    ("C-p" . centaur-tabs-backward)
-;;    ("M-p" . centaur-tabs-backward)
-;;    ("k" . kill-current-buffer)
-;;    ("C-k" . kill-current-buffer)
-;;    ("M-k" . kill-current-buffer)
-;;    ("f" . centaur-tabs-forward-group)
-;;    ("C-f" . centaur-tabs-forward-group)
-;;    ("M-f" . centaur-tabs-forward-group)
-;;    ("b" . centaur-tabs-backward-group)
-;;    ("C-b" . centaur-tabs-backward-group)
-;;    ("M-b" . centaur-tabs-backward-group)
-;;    ("C-a" . centaur-tabs-select-beg-tab)
-;;    ("C-e" . centaur-tabs-select-end-tab)))
 ;; eldoc
 (use-package eldoc-box
   :ensure t
@@ -867,7 +841,8 @@
   (migemo-dictionary
    (eval-and-compile
      (or (my:path-exists? "/usr/share/cmigemo/utf-8/migemo-dict")
-         (my:path-exists? "/usr/share/migemo/migemo-dict"))))
+         (my:path-exists? "/usr/share/migemo/migemo-dict")
+         (my:path-exists? "/opt/homebrew/share/cmigemo/utf-8/migemo-dict"))))
   (migemo-regex-dictionary nil)
   (migemo-user-dictionary nil)
   (migemo-isearch-min-length 1)
@@ -1000,17 +975,22 @@ Call this on `flyspell-incorrect-hook'."
   :defer t
   :diminish yas-minor-mode
   :hook (after-init . yas-global-mode)
-  :config
+  :init
   (use-package yasnippet-snippets
     :ensure t
     :defer t)
-  (add-to-list 'yas-snippet-dirs (expand-file-name "snippets" my:d:share)))
+  ;; Pre-register the directories to avoid a redundant scan.
+  (setq yas-snippet-dirs
+        (list (expand-file-name "snippets" my:d:share)
+              'yasnippet-snippets-dir)))
 
 ;;; VCS -- Git
 (setq find-file-visit-truename t)
 (setq vc-follow-symlinks t)
 (use-package diff-hl
   :ensure t
+  :custom
+  (diff-hl-update-async t)
   :hook (after-init . global-diff-hl-mode))
 (use-package magit
   :ensure t
@@ -1198,6 +1178,14 @@ Call this on `flyspell-incorrect-hook'."
 		 ("M-e e". eglot))
   :hook
   ((sh-base-mode c++-ts-mode rust-ts-mode rust-mode go-ts-mode lua-ts-mode tex-mode yatex-mode) . eglot-ensure)
+  (eglot-managed-mode .
+   (lambda ()
+     (when (derived-mode-p 'python-mode 'python-ts-mode)
+       ;; Let Eglot provide documentation while it manages the buffer.
+       (if (eglot-managed-p)
+           (remove-hook 'eldoc-documentation-functions #'python-eldoc-function t)
+         (add-hook 'eldoc-documentation-functions #'python-eldoc-function nil t)))
+       (my:disable-mode eglot-semantic-tokens-mode)))
   ((python-mode python-ts-mode) .
    (lambda ()
      (pyvenv-deactivate)
@@ -1241,8 +1229,11 @@ Call this on `flyspell-incorrect-hook'."
     (eglot-booster-mode))
   (add-to-list
    'eglot-server-programs
-   ;; '((python-mode python-ts-mode) . ("pyrefly" "lsp"))
-   '((python-mode python-ts-mode) . ("pyrefly" "lsp" "--indexing-mode" "none"))
+   '((yatex-mode :language-id "latex") . ("texlab")))
+  (add-to-list
+   'eglot-server-programs
+   '((python-mode python-ts-mode) . ("pyrefly" "lsp"))
+   ;; '((python-mode python-ts-mode) . ("pyrefly" "lsp" "--indexing-mode" "none"))
    ;; '((python-mode python-ts-mode) . ("ty" "server"))
    ;; '((python-mode python-ts-mode) . ("basedpyright-langserver" "--stdio"))
    ;; '((python-mode python-ts-mode) . ("pyright-langserver" "--stdio"))
@@ -1253,17 +1244,22 @@ Call this on `flyspell-incorrect-hook'."
 ;; tree-sitter
 (use-package treesit
   :custom
-  (treesit-font-lock-level 3))
-(use-package treesit-auto
-  :ensure t
-  :custom
-  (treesit-auto-install t)
-  :config
-  (delete 'python treesit-auto-langs)
-  (delete 'bash treesit-auto-langs)
-  (delete 'rust treesit-auto-langs)
-  (global-treesit-auto-mode)
-  (treesit-auto-add-to-auto-mode-alist))
+  (treesit-font-lock-level 3)
+  (treesit-enabled-modes
+   (seq-difference
+    (mapcar #'cdr treesit-major-mode-remap-alist)
+    '(python-ts-mode rust-ts-mode bash-ts-mode)))
+  (treesit-auto-install-grammar 'ask))
+;; (use-package treesit-auto
+;;   :ensure t
+;;   :custom
+;;   (treesit-auto-install t)
+;;   :config
+;;   (delete 'python treesit-auto-langs)
+;;   (delete 'bash treesit-auto-langs)
+;;   (delete 'rust treesit-auto-langs)
+;;   (global-treesit-auto-mode)
+;;   (treesit-auto-add-to-auto-mode-alist))
 
 ;;;; C, C++
 ;; (use-package ccls
@@ -1281,6 +1277,11 @@ Call this on `flyspell-incorrect-hook'."
 ;; (add-to-list 'major-mode-remap-alist '(c-or-c++-mode . c-or-c++-ts-mode))
 (push (cons "\\.cu$" 'c++-ts-mode) auto-mode-alist)
 (push (cons "\\.cuh$" 'c++-ts-mode) auto-mode-alist)
+
+;;;; Formatting
+(use-package reformatter
+  :ensure t
+  :defer t)
 
 ;;;; python
 ;; python-mode
@@ -1303,27 +1304,24 @@ Call this on `flyspell-incorrect-hook'."
   ;;   :ensure t
   ;;   :hook (python-base-mode . pyrefly-setup-flymake-backend))
   ;; ruff
-  (use-package reformatter
-    :ensure t
-    :config
-    (reformatter-define ruff-format
-      :program "ruff"
-      :args (list "format" "--stdin-filename" (or (buffer-file-name) input-file))
-      :lighter " RuffFmt")
-    (reformatter-define ruff-check
-      :program "ruff"
-      :args (list "check" "--fix" "--unsafe-fixes" "--extend-select" "I" "--stdin-filename" (or (buffer-file-name) input-file))
-      :lighter " RuffCheck")
-    (defun ruff-fmt ()
-      (interactive)
-      (ruff-check-buffer)
-      (ruff-format-buffer)
-      (message "Formatted."))
-    (bind-keys
-     :map python-mode-map
-     ("C-c C-f" . ruff-fmt)
-     :map python-ts-mode-map
-     ("C-c C-f" . ruff-fmt))))
+  (reformatter-define ruff-format
+    :program "ruff"
+    :args (list "format" "--stdin-filename" (or (buffer-file-name) input-file))
+    :lighter " RuffFmt")
+  (reformatter-define ruff-check
+    :program "ruff"
+    :args (list "check" "--fix" "--unsafe-fixes" "--extend-select" "I" "--stdin-filename" (or (buffer-file-name) input-file))
+    :lighter " RuffCheck")
+  (defun ruff-fmt ()
+    (interactive)
+    (ruff-check-buffer)
+    (ruff-format-buffer)
+    (message "Formatted."))
+  (bind-keys
+   :map python-mode-map
+   ("C-c C-f" . ruff-fmt)
+   :map python-ts-mode-map
+   ("C-c C-f" . ruff-fmt)))
 ;;;; bison, flex
 (use-package bison-mode
   :ensure t
@@ -1338,7 +1336,7 @@ Call this on `flyspell-incorrect-hook'."
   :defer t
   :custom
   (rust-format-on-save t)
-  (rust-mode-treesitter-derive t)
+  (rust-mode-treesitter-derive nil)
   :config
   (use-package cargo
     :ensure t
@@ -1346,16 +1344,19 @@ Call this on `flyspell-incorrect-hook'."
   )
 
 ;;;; Golang
-(defun go-mode-omnibus ()
-  ;; Go code formatting by goimports
-  (setq gofmt-command "goimports")
-  (add-hook 'before-save-hook 'gofmt-before-save)
-  ;; Customize compile command to run go build
-  (if (not (string-match "go" compile-command))
-      (set (make-local-variable 'compile-command)
-           "go build -v && go test -v && go vet")))
-;;(add-hook 'go-mode-hook 'go-mode-omnibus)
-(add-hook 'go-ts-mode-hook 'go-mode-omnibus)
+(use-package go-ts-mode
+  :ensure nil
+  :hook (go-ts-mode . my:setup-go)
+  :config
+  (reformatter-define goimports
+    :program "goimports"
+    :args (list "-srcdir" default-directory))
+
+  (defun my:setup-go ()
+    (unless (string-match-p "go" compile-command)
+      (setq-local compile-command "go build -v && go test -v && go vet"))
+    (when (executable-find "goimports")
+      (my:enable-mode goimports-on-save-mode))))
 ;;;; Lua
 (use-package lua-mode
   :ensure t
@@ -1388,31 +1389,36 @@ Call this on `flyspell-incorrect-hook'."
    ("\\.cls$" . yatex-mode)
    ("\\.ltx$" . yatex-mode)
    ("\\.bbl$" . yatex-mode))
+  :hook
+  (yatex-mode . (lambda () (setq-local truncate-lines nil)))
   :init
-  (add-hook 'yatex-mode-hook 'turn-on-reftex)
-  (add-hook 'yatex-mode-hook 'display-line-numbers-mode)
-  (add-hook 'yatex-mode-hook #'(lambda () (setq-local truncate-lines nil)))
+  (setq YaTeX-kanji-code 4)
   :config
   ;; (setq tex-command "latexmk -c && latexmk -f")
   ;; (add-to-list 'display-buffer-alist
   ;;              (cons "\\*YaTeX-typesetting\\*.*" (cons #'display-buffer-no-window nil)))
   (setq tex-command "latexmk -f")
-  (setq YaTeX-kanji-code 4)
   (setq YaTeX-environment-indent 2)
-  (setq tex-pdfview-command (executable-find "okular"))
-  (setq electric-indent-mode nil)
-  (setq reftex-use-external-file-finders t))
+  (setq YaTeX-typeset-buffer "*bg:YaTeX-typesetting*")
+  (when-let* ((okular (executable-find "okular")))
+    (setq tex-pdfview-command okular)))
+
+(use-package reftex
+  :ensure nil
+  :after yatex
+  :hook (yatex-mode . turn-on-reftex)
+  :custom
+  (reftex-use-external-file-finders t))
+
 ;; PDF
 (use-package pdf-tools
   :ensure t
   :if window-system
-  :mode
-  (("\\.pdf$" . pdf-view-mode))
-  :custom
-  (pdf-view-resize-factor 1.0)
-  :config
-  (add-hook 'pdf-view-mode-hook (lambda () (my:disable-mode display-line-numbers-mode)))
-  (bind-keys :map pdf-view-mode-map ("C-s" . isearch-forward)))
+  :defer t
+  :hook
+  (pdf-view-mode . (lambda () (my:disable-mode display-line-numbers-mode)))
+  :init
+  (pdf-loader-install))
 
 ;;;; Lisp -- Emacs Lisp, Common Lisp, Scheme
 ;;;;; Emacs Lisp
@@ -1549,6 +1555,22 @@ Call this on `flyspell-incorrect-hook'."
               ("<tab>" . outline-cycle))
   :config
   (use-package outline-magic
+    :ensure t))
+
+;;; markdown
+(use-package markdown-ts-mode
+  :ensure nil
+  :mode "\\.md\\'")
+(use-package markdown-ts-appear
+  :ensure t
+  :pin nongnu
+  :hook (markdown-ts-mode . markdown-ts-appear-mode)
+  :custom
+  (markdown-ts-appear-enable-math-preview t)
+  :config
+  (use-package mathjax
+    :ensure t)
+  (use-package latex-to-svg-for-markdown
     :ensure t))
 
 ;;; To Work
